@@ -20,6 +20,9 @@ class Section {
   GfxRenderer& renderer;
   std::string filePath;
   HalFile file;
+#if defined(CROSSPOINT_SERIAL_READER)
+  uint32_t cacheWriteLimit = 0;
+#endif
 
   void writeSectionFileHeader(const ReaderRenderSpec& spec);
   uint32_t onPageComplete(std::unique_ptr<Page> page);
@@ -89,6 +92,9 @@ class Section {
   // forward-declared ChapterHtmlSlimParser, whose full definition is only visible in the .cpp.
   explicit Section(const std::shared_ptr<Epub>& epub, int spineIndex, GfxRenderer& renderer);
   ~Section();
+#if defined(CROSSPOINT_SERIAL_READER)
+  void setCacheWriteLimit(uint32_t bytes) { cacheWriteLimit = bytes; }
+#endif
   bool loadSectionFile(const ReaderRenderSpec& spec);
   bool clearCache() const;
   bool createSectionFile(const ReaderRenderSpec& spec, const std::function<void()>& popupFn = nullptr);

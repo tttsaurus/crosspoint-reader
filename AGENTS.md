@@ -47,6 +47,41 @@ Use the table to find guidance for the decisions being changed. Read relevant se
 
 Repository-local skills live under `.agents/skills/`. Their descriptions identify specific procedures to use when needed; a keyword match alone does not require loading a skill.
 
+## Downstream serial reader
+
+The owner explicitly authorizes the optional X4 Classic Fanqie reader as a
+narrow downstream exception to `SCOPE.md`. Keep it behind
+`CROSSPOINT_SERIAL_READER` in `x4c-serial`; stock builds must not link MicroLink,
+include serial UI strings, or add the optional Chinese language. Do not extend
+this exception to background connectivity or a general plugin platform.
+
+Serial reading is offline by default. Only an explicit operation or a requested
+uncached chapter acquires Wi-Fi and one finite MicroLink session. Its stable
+session owner outlives the worker and all tunnel tasks; transitions, USB and
+sleep wait for shutdown. A failed stop retains ownership until the controlled
+restart. Never free live task state or use a public/LAN fallback.
+
+Use the stable host API, not the upstream Fanqie service, from firmware. Keep
+provider credentials on the host. IDs never become raw paths: book keys and
+immutable artifacts use SHA-256. Preserve protected progress/configuration
+through eviction and failure; progress is ordered by sequence and bound to its
+content revision and Unicode-scalar anchor. The reader owns artifact pins until
+all EPUB/section handles are closed. Cache admission includes derived layout,
+staging, SD reserve and separate internal/PSRAM largest-block thresholds.
+
+Contracts and qualification steps live in [serial-reader.md](docs/serial-reader.md),
+[serial-api.md](docs/serial-api.md), [serial-cache.md](docs/serial-cache.md),
+[serial-network.md](docs/serial-network.md), and
+[serial-validation.md](docs/serial-validation.md). Resource thresholds and latency
+targets require actual X4 Classic measurements; a host test/build is not hardware
+acceptance. Changes to the vendor pin or local patches require a fresh transport,
+resource and license audit.
+
+For X4 Classic device tests, use `scripts/test_x4c_device.py`. Keep its image
+board-tag and S3/PSRAM/Flash checks before upload, and keep full Flash backup
+enabled by default. Reuse the board's PlatformIO upload recipe; do not add
+chip/security overrides, whole-chip erasure, or automatic permission changes.
+
 ## Human ownership
 
 A PR is a long-term maintenance commitment. Working code is not enough: prefer the simplest design that meets the real requirement, fits `SCOPE.md`, and can be understood and maintained by its human owner.

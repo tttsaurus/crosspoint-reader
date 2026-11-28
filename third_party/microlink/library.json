@@ -1,0 +1,44 @@
+{
+  "name": "CrossPoint-MicroLink",
+  "version": "ebfd26ac770422f84492756efc298a11363d0f30",
+  "description": "MicroLink tailnet transport, pinned for the X4 Classic downstream reader",
+  "frameworks": "arduino",
+  "platforms": "espressif32",
+  "headers": "microlink.h",
+  "build": {
+    "srcDir": "src",
+    "includeDir": ".",
+    "flags": [
+      "-include microlink_build_config.h",
+      "-Isrc",
+      "-Isrc/wireguard_lwip",
+      "-Isrc/wireguard_lwip/crypto/refc"
+    ],
+    "srcFilter": [
+      "+<microlink.c>",
+      "+<ml_coord.c>",
+      "+<ml_coord_tls.c>",
+      "+<ml_derp.c>",
+      "+<ml_net_io.c>",
+      "+<ml_wg_mgr.c>",
+      "+<ml_stun.c>",
+      "+<ml_noise.c>",
+      "+<ml_h2.c>",
+      "+<ml_udp.c>",
+      "+<ml_filter.c>",
+      "+<ml_routes.c>",
+      "+<ml_nat66.c>",
+      "+<ml_ota.c>",
+      "+<ml_tcp.c>",
+      "+<ml_peer_nvs.c>",
+      "+<ml_config_httpd.c>",
+      "+<nacl_box.c>",
+      "+<ml_zerocopy.c>",
+      "+<wireguard_lwip/**/*.c>",
+      "-<ml_cellular.c>",
+      "-<ml_at_socket.c>",
+      "+<ml_at_validate.c>",
+      "-<ml_net_switch.c>"
+    ]
+  }
+}

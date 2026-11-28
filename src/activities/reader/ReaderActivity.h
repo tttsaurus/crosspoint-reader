@@ -35,6 +35,10 @@ class ReaderActivity : public Activity {
   virtual std::string getBookTitle() const = 0;
   virtual std::string getBookAuthor() const { return ""; }
   virtual std::string getBookThumbBmpPath() const { return ""; }
+#if defined(CROSSPOINT_SERIAL_READER)
+  virtual bool isSerialBook() const { return false; }
+  virtual const std::string& resumePath() const { return bookPath; }
+#endif
   // Whole-book progress for the reader.exit plugin event, reusing the
   // per-reader ScreenshotInfo implementations.
   //

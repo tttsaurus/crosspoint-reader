@@ -1,4 +1,7 @@
 #include "EpubReaderActivity.h"
+#if defined(CROSSPOINT_SERIAL_READER)
+#include "activities/serial/SerialActivity.h"
+#endif
 
 #include <BlePageTurner.h>
 #include <Epub/Page.h>
@@ -238,6 +241,144 @@ ClipSelectionActivity::Selection lookupReturnSelectionFor(const ClippingResult& 
 
 }  // namespace
 
+#if defined(CROSSPOINT_SERIAL_READER)
+std::unique_ptr<EpubReaderActivity> EpubReaderActivity::createSerial(
+    GfxRenderer& renderer, MappedInputManager& input, std::unique_ptr<SerialReader::SerialContext> context) {
+  if (!context) return nullptr;
+  auto activity = makeUniqueNoThrow<EpubReaderActivity>(renderer, input, context->artifactPath, true);
+  if (!activity) {
+    LOG_ERR("SERIAL", "OOM: serial EPUB reader");
+    return nullptr;
+  }
+  activity->serialContext = std::move(context);
+  return activity;
+}
+
+void EpubReaderActivity::onEnter() {
+  if (serialContext) {
+    auto& store = SerialReader::serialLibrary().store;
+    serialPinned = store.pinArtifact(serialContext->book.key.c_str(), serialContext->chapter.digest.c_str()) ==
+                   SerialReader::StoreResult::Ok;
+    if (!serialPinned || !reserveSerialLayout()) {
+      LOG_ERR("SERIAL", "Cannot protect current chapter");
+      SerialReader::openSerialShelf(renderer, mappedInput, serialContext->book.key);
+      return;
+    }
+  }
+  ReaderActivity::onEnter();
+  if (serialContext && epub) serialContext->dirty = true;
+}
+
+bool EpubReaderActivity::flushSerialProgress() {
+  if (!serialContext) return true;
+  if (section && section->currentPage >= 0 && section->currentPage < section->pageCount)
+    saveProgress(currentSpineIndex, section->currentPage, section->estimatedTotalPages());
+  return SerialReader::serialLibrary().saveProgress(*serialContext, true);
+}
+
+bool EpubReaderActivity::reserveSerialLayout() {
+  constexpr uint64_t HEADROOM = 4ULL * 1024 * 1024;
+  auto& store = SerialReader::serialLibrary().store;
+  if (store.evictToBudget(HEADROOM, serialContext->chapter.digest.c_str(), serialContext->book.key.c_str()) !=
+      SerialReader::StoreResult::Ok)
+    return false;
+  uint64_t used = 0;
+  const uint64_t total = Storage.sdTotalBytes();
+  const uint64_t reserve = std::max<uint64_t>(64ULL * 1024 * 1024, total / 20);
+  // The SDK may cache used-space statistics; reserve the whole module budget too.
+  const uint64_t pending = HEADROOM + store.limits().globalBytes + store.limits().protectedStateBytes;
+  return Storage.sdUsedBytes(used) && used <= total && pending <= total - used && reserve <= total - used - pending;
+}
+
+void EpubReaderActivity::onExit() {
+  if (serialContext) flushSerialProgress();
+  ReaderActivity::onExit();
+}
+
+bool EpubReaderActivity::turnSerialChapter(bool forward) {
+  if (!serialContext) return false;
+  RenderLock lock(*this);
+  if (!flushSerialProgress()) return false;
+  const auto ordinal = serialContext->chapter.ordinal;
+  if (!forward && ordinal <= 1) return false;
+  const uint32_t targetOrdinal = forward ? ordinal + 1 : ordinal - 1;
+  const auto& book = serialContext->book;
+  std::string targetId;
+  for (const auto& item : book.artifacts)
+    if (item.ordinal == targetOrdinal) {
+      targetId = item.id;
+      break;
+    }
+  if (targetId.empty())
+    for (const auto& item : book.chapters)
+      if (item.ordinal == targetOrdinal) {
+        targetId = item.id;
+        break;
+      }
+  auto next = targetId.empty() ? nullptr : SerialReader::serialLibrary().open(book.key, targetId);
+  if (!next) {
+    if (!targetId.empty())
+      SerialReader::openSerialShelf(renderer, mappedInput, book.key, targetId);
+    else if (forward && ordinal < book.chapterCount) {
+      auto activity = makeUniqueNoThrow<SerialActivity>(renderer, mappedInput, book.key, serialContext->chapter.id,
+                                                        static_cast<int64_t>(targetOrdinal));
+      if (activity)
+        activityManager.replaceActivity(std::move(activity));
+      else
+        LOG_ERR("SERIAL", "OOM: chapter acquisition activity");
+    } else
+      SerialReader::openSerialShelf(renderer, mappedInput, book.key);
+    return false;
+  }
+  settleOverlayRefresh();
+  discardOverlayPage();
+  section.reset();
+  ImageBlock::setExtractor(nullptr, nullptr);
+  CLIPPINGS.unload();
+#if CROSSPOINT_VECTOR_FONTS
+  bookFontSystem.close();
+#endif
+  epub.reset();
+  auto& store = SerialReader::serialLibrary().store;
+  store.refreshLayoutAccounting(book.key.c_str(), serialContext->chapter.digest.c_str());
+  store.unpinArtifact(serialContext->chapter.digest.c_str());
+  serialPinned = false;
+  serialContext = std::move(next);
+  bookPath = serialContext->artifactPath;
+  serialPinned = store.pinArtifact(serialContext->book.key.c_str(), serialContext->chapter.digest.c_str()) ==
+                 SerialReader::StoreResult::Ok;
+  currentSpineIndex = nextPageNumber = cachedSpineIndex = 0;
+  cachedChapterTotalPageCount = 0;
+  cachedVisibleTextOffset.reset();
+  currentPageVisibleOffset.reset();
+  pendingPageJump.reset();
+  pendingOffsetJump.reset();
+  currentPageFootnotes.clear();
+  currentPageLinks.clear();
+  cachedBookmarks.clear();
+  footnoteDepth = 0;
+  statusTitleSpine = -1;
+  backgroundBuildFailedSpine = -1;
+  lastSavedSpineIndex = lastSavedPage = lastSavedPageCount = -1;
+  lastRenderCompleteMs = 0;
+  idlePrewarmSpine = -1;
+  partialRebuildStartFailed = pendingReadFolderMove = false;
+  serialInitialPage = true;
+  if (!serialPinned || !reserveSerialLayout() || !loadBook()) {
+    LOG_ERR("SERIAL", "Cannot open cached chapter");
+    SerialReader::openSerialShelf(renderer, mappedInput, serialContext->book.key);
+    return false;
+  }
+  serialContext->dirty = true;
+  if (!forward) {
+    pendingPageJump = UINT16_MAX;
+    cachedVisibleTextOffset.reset();
+  }
+  lastPageTurnTime = millis();
+  return true;
+}
+#endif
+
 EpubReaderActivity::~EpubReaderActivity() {
   ImageBlock::setExtractor(nullptr, nullptr);
   // ActivityManager destroys activities with its RenderLock already held;
@@ -263,10 +404,22 @@ EpubReaderActivity::~EpubReaderActivity() {
   } else {
     epub.reset();
   }
+#if defined(CROSSPOINT_SERIAL_READER)
+  if (serialContext && serialPinned) {
+    auto& store = SerialReader::serialLibrary().store;
+    store.refreshLayoutAccounting(serialContext->book.key.c_str(), serialContext->chapter.digest.c_str());
+    store.unpinArtifact(serialContext->chapter.digest.c_str());
+  }
+#endif
 }
 
 bool EpubReaderActivity::loadBook() {
-  auto loadedEpub = makeUniqueNoThrow<Epub>(bookPath, "/.crosspoint");
+  auto loadedEpub = makeUniqueNoThrow<Epub>(
+      bookPath,
+#if defined(CROSSPOINT_SERIAL_READER)
+      serialContext ? SerialReader::SerialStore::derivedCacheRoot(serialContext->chapter.digest.c_str()) :
+#endif
+                    "/.crosspoint");
   if (!loadedEpub) {
     LOG_ERR("ERS", "Failed to allocate EPUB object");
     return false;
@@ -328,6 +481,16 @@ bool EpubReaderActivity::loadBook() {
                                 (static_cast<uint32_t>(data[8]) << 16) | (static_cast<uint32_t>(data[9]) << 24);
     }
   }
+
+#if defined(CROSSPOINT_SERIAL_READER)
+  if (serialContext) {
+    progressLoaded = true;
+    currentSpineIndex = cachedSpineIndex = 0;
+    nextPageNumber = static_cast<int>(serialContext->progress.pageHint);
+    cachedVisibleTextOffset = serialContext->progress.textOffset;
+    cachedChapterTotalPageCount = 0;
+  }
+#endif
 
   // Only a book with no saved position starts at the text reference; a reader
   // who paged back into spine 0 stays there.
@@ -829,7 +992,11 @@ void EpubReaderActivity::loop() {
   const bool atEndOfBook = currentSpineIndex > 0 && currentSpineIndex >= epub->getSpineItemsCount();
   clearEndOfBookOptionsIfNeeded();
 
-  if (SETTINGS.removeReadBooksFromRecents) {
+  if (
+#if defined(CROSSPOINT_SERIAL_READER)
+      !serialContext &&
+#endif
+      SETTINGS.removeReadBooksFromRecents) {
     if (atEndOfBook && !recentsEntryRemoved) {
       recentsEntryRemoved = RECENT_BOOKS.removeByPath(epub->getPath());
     } else if (!atEndOfBook && recentsEntryRemoved) {
@@ -838,7 +1005,11 @@ void EpubReaderActivity::loop() {
     }
   }
 
-  if (atEndOfBook) {
+  if (atEndOfBook
+#if defined(CROSSPOINT_SERIAL_READER)
+      && !serialContext
+#endif
+  ) {
     pendingReadFolderMove = SETTINGS.moveFinishedToReadFolder && !isInReadFolder(epub->getPath());
   } else {
     pendingReadFolderMove = false;
@@ -1258,6 +1429,12 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
 
   switch (action) {
     case EpubReaderMenuActivity::MenuAction::SELECT_CHAPTER: {
+#if defined(CROSSPOINT_SERIAL_READER)
+      if (serialContext) {
+        SerialReader::openSerialShelf(renderer, mappedInput, serialContext->book.key);
+        return;
+      }
+#endif
       int tocIndex;
       // Release the section while the chapter list is up (mirrors the
       // TEXT_SETTINGS path): picking a chapter resets it anyway, and its
@@ -1427,6 +1604,12 @@ unsigned long EpubReaderActivity::confirmLongPressThreshold() const {
 }
 
 bool EpubReaderActivity::launchKOReaderSync() {
+#if defined(CROSSPOINT_SERIAL_READER)
+  if (serialContext) {
+    SerialReader::openSerialShelf(renderer, mappedInput, serialContext->book.key);
+    return true;
+  }
+#endif
   flushReaderSession();
 
   // Without a KOReader server the sync activity only brings the device online
@@ -1562,6 +1745,9 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
       lastPageTurnTime = millis();
       return true;
     } else {
+#if defined(CROSSPOINT_SERIAL_READER)
+      if (serialContext) return turnSerialChapter(true);
+#endif
       currentSpineIndex = epub->getSpineItemsCount();
       lastPageTurnTime = millis();
       return true;
@@ -1580,11 +1766,18 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
       lastPageTurnTime = millis();
       return true;
     }
+#if defined(CROSSPOINT_SERIAL_READER)
+    else if (serialContext)
+      return turnSerialChapter(false);
+#endif
   }
   return false;
 }
 
 bool EpubReaderActivity::skipPages(int amount) {
+#if defined(CROSSPOINT_SERIAL_READER)
+  if (serialContext) return turnSerialChapter(amount > 0);
+#endif
   if (!section) return false;
   bleturner::acknowledgeLinkNote();
   if (amount > 0) {
@@ -1788,6 +1981,9 @@ void EpubReaderActivity::renderBook() {
     const auto filepath = epub->getSpineItem(currentSpineIndex).href;
     LOG_DBG("ERS", "Loading file: %s, index: %d", filepath.c_str(), currentSpineIndex);
     section = std::unique_ptr<Section>(new Section(epub, currentSpineIndex, renderer));
+#if defined(CROSSPOINT_SERIAL_READER)
+    if (serialContext) section->setCacheWriteLimit(1024 * 1024);
+#endif
     partialRebuildStartFailed = false;
 
     const bool cacheLoaded = section->loadSectionFile(renderSpec);
@@ -2164,6 +2360,22 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
                  ? currentPageVisibleOffset
                  : section->getVisibleTextOffsetForPage(static_cast<uint16_t>(currentPage));
   }
+#if defined(CROSSPOINT_SERIAL_READER)
+  if (serialContext) {
+    auto& progress = serialContext->progress;
+    const uint32_t textOffset = offset.value_or(progress.textOffset);
+    if (progress.textOffset != textOffset || progress.pageHint != static_cast<uint32_t>(std::max(0, currentPage))) {
+      progress.textOffset = textOffset;
+      progress.pageHint = static_cast<uint32_t>(std::max(0, currentPage));
+      progress.chapterFraction =
+          pageCount > 0 ? static_cast<uint32_t>(std::clamp(currentPage * 10000 / pageCount, 0, 10000)) : 0;
+      serialContext->dirty = true;
+    }
+    const bool saved = SerialReader::serialLibrary().saveProgress(*serialContext, serialInitialPage);
+    if (saved) serialInitialPage = false;
+    return saved;
+  }
+#endif
   return EpubReaderUtils::saveProgress(*epub, spineIndex, currentPage, pageCount, offset);
 }
 
@@ -2644,11 +2856,15 @@ void EpubReaderActivity::renderStatusBar() const {
     if (statusTitleSpine != currentSpineIndex && epub) {
       const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
       statusTitle = tocIndex != -1 ? epub->getTocItem(tocIndex).title : tr(STR_UNNAMED);
+#if defined(CROSSPOINT_SERIAL_READER)
+      if (serialContext)
+        statusTitle = std::to_string(serialContext->chapter.ordinal) + ". " + serialContext->chapter.title;
+#endif
       statusTitleSpine = currentSpineIndex;
     }
     title = epub ? statusTitle : tr(STR_UNNAMED);
   } else if (sb.titleMode == CrossPointSettings::STATUS_BAR_TITLE::BOOK_TITLE) {
-    title = epub ? epub->getTitle() : "";
+    title = epub ? getBookTitle() : "";
   }
 
   GUI.drawStatusBar(renderer, bookProgress, currentPage, pageCount, title, 0, textYOffset, true, currentPageBookmarked,
@@ -2675,6 +2891,9 @@ bool EpubReaderActivity::usesToolbarMenu() const {
 }
 
 std::string EpubReaderActivity::currentChapterTitle() const {
+#if defined(CROSSPOINT_SERIAL_READER)
+  if (serialContext) return serialContext->chapter.title;
+#endif
   if (!epub) return "";
   const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
   if (tocIndex != -1) {
@@ -2786,6 +3005,12 @@ void EpubReaderActivity::settleOverlayRefresh() {
 }
 
 void EpubReaderActivity::openOverlay(Overlay target) {
+#if defined(CROSSPOINT_SERIAL_READER)
+  if (serialContext && target == Overlay::Contents) {
+    SerialReader::openSerialShelf(renderer, mappedInput, serialContext->book.key);
+    return;
+  }
+#endif
   mappedInput.resetHomeButtonInput();
   const Overlay previous = overlay;
   overlay = target;
@@ -2982,6 +3207,14 @@ void EpubReaderActivity::handleOverlayInput() {
   // Jump to another spine item (chapter scrub). The overlay stays up and is
   // re-drawn over the new page by renderBook().
   const auto gotoSpine = [this](int target) {
+#if defined(CROSSPOINT_SERIAL_READER)
+    if (serialContext) {
+      if (target == currentSpineIndex) return;
+      turnSerialChapter(target > currentSpineIndex);
+      requestUpdate();
+      return;
+    }
+#endif
     const int spineCount = epub->getSpineItemsCount();
     target = std::clamp(target, 0, spineCount - 1);
     if (target != currentSpineIndex) {
@@ -3498,6 +3731,12 @@ void EpubReaderActivity::restoreSavedPosition() {
 }
 
 void EpubReaderActivity::prepareForSleep() {
+#if defined(CROSSPOINT_SERIAL_READER)
+  if (serialContext) {
+    flushSerialProgress();
+    return;
+  }
+#endif
   ReaderActivity::prepareForSleep();
   if (!epub || !KOREADER_STORE.getSyncOnSleep() || !KOREADER_STORE.hasCredentials()) return;
   // Sync On Sleep runs after this activity is gone, so hand over the position now.

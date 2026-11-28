@@ -1,4 +1,7 @@
 #include "ActivityManager.h"
+#if defined(CROSSPOINT_SERIAL_READER)
+#include "serial/SerialSession.h"
+#endif
 
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
@@ -163,6 +166,9 @@ void ActivityManager::loop() {
   }
 
   while (pendingAction != PendingAction::None) {
+#if defined(CROSSPOINT_SERIAL_READER)
+    if (!SerialReader::serialSession().beforeTransition()) return;
+#endif
     // The page turner's radio gives its heap back before the next screen allocates. Its teardown
     // can span loop passes and runs outside the render lock.
     if (pendingAction != PendingAction::ReplaceForSleep &&
@@ -338,6 +344,10 @@ void ActivityManager::goToPlugins() {
 }
 
 void ActivityManager::goToReader(std::string path, const bool allowFastInitialRefresh) {
+#if defined(CROSSPOINT_SERIAL_READER)
+  std::string serialKey;
+  const bool serialMarker = SerialReader::SerialLibrary::markerKey(path, serialKey);
+#endif
   if (path.empty()) {
     goToFileBrowser("/");
     return;
@@ -357,6 +367,11 @@ void ActivityManager::goToReader(std::string path, const bool allowFastInitialRe
   if (activity) {
     replaceActivity(std::move(activity));
   }
+#if defined(CROSSPOINT_SERIAL_READER)
+  else if (serialMarker) {
+    SerialReader::openSerialShelf(renderer, mappedInput, serialKey);
+  }
+#endif
 }
 
 void ActivityManager::goToSleep(bool fromTimeout) {

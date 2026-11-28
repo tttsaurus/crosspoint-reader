@@ -16,6 +16,9 @@ lib/I18n/I18nStrings.cpp
 .vs
 build
 **/__pycache__/
+**/.pytest_cache/
+serial-data/
+server/*.egg-info/
 /compile_commands.json
 /.cache
 .history/

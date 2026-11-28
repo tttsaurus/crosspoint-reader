@@ -1,4 +1,7 @@
 #include "ReaderActivity.h"
+#if defined(CROSSPOINT_SERIAL_READER)
+#include "serial/SerialLibrary.h"
+#endif
 
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
@@ -36,6 +39,12 @@ std::unique_ptr<ReaderActivity> ReaderActivity::create(GfxRenderer& renderer, Ma
                                                        std::string path, const bool allowFastInitialRefresh) {
   // ActivityManager requires heap ownership; each branch allocates exactly one screen-lifetime object.
   std::unique_ptr<ReaderActivity> activity;
+#if defined(CROSSPOINT_SERIAL_READER)
+  std::string serialKey;
+  if (SerialReader::SerialLibrary::markerKey(path, serialKey)) {
+    return EpubReaderActivity::createSerial(renderer, mappedInput, SerialReader::serialLibrary().open(serialKey));
+  }
+#endif
   if (FsHelpers::hasXtcExtension(path)) {
     activity = makeUniqueNoThrow<XtcReaderActivity>(renderer, mappedInput, std::move(path), allowFastInitialRefresh);
   } else {
@@ -93,6 +102,14 @@ void ReaderActivity::onEnter() {
 void ReaderActivity::rememberBookOnceRendered() {
   if (bookRemembered || !pageRendered.load(std::memory_order_acquire)) return;
   bookRemembered = true;
+#if defined(CROSSPOINT_SERIAL_READER)
+  if (isSerialBook()) {
+    APP_STATE.openEpubPath = resumePath();
+    APP_STATE.saveToFile();
+    RECENT_BOOKS.addBook(resumePath(), getBookTitle(), getBookAuthor(), "");
+    return;
+  }
+#endif
   APP_STATE.openEpubPath = bookPath;
   APP_STATE.saveToFile();
   RECENT_BOOKS.addBook(bookPath, getBookTitle(), getBookAuthor(), getBookThumbBmpPath());
@@ -117,7 +134,11 @@ void ReaderActivity::onExit() {
   // durable before a subscriber can act on the exit notification.
   flushReaderSession();
 
-  if (pluginevents::anySubscriber(pluginevents::Event::ReaderExit)) {
+  if (
+#if defined(CROSSPOINT_SERIAL_READER)
+      !isSerialBook() &&
+#endif
+      pluginevents::anySubscriber(pluginevents::Event::ReaderExit)) {
     const ScreenshotInfo info = getScreenshotInfo();
     char percent[8];
     char endPercent[8];
@@ -138,6 +159,12 @@ void ReaderActivity::onExit() {
 void ReaderActivity::prepareForSleep() { flushReaderSession(); }
 
 void ReaderActivity::flushReaderSession() {
+#if defined(CROSSPOINT_SERIAL_READER)
+  if (isSerialBook()) {
+    readerSession.reset();
+    return;
+  }
+#endif
   if (!readerSession.isEmitWorthy()) {
     readerSession.reset();
     return;
@@ -177,6 +204,23 @@ void ReaderActivity::flushReaderSession() {
 }
 
 bool ReaderActivity::handleBackNavigation() {
+#if defined(CROSSPOINT_SERIAL_READER)
+  if (isSerialBook()) {
+    if (mappedInput.wasBackGesture()) return false;
+    if (mappedInput.wasLongPressed(MappedInputManager::Button::Back, ReaderUtils::GO_BACK_OR_HOME_MS)) {
+      onGoHome();
+      return true;
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
+        mappedInput.homeButtonAction() == HomeButtonAction::FileBrowser) {
+      std::string key;
+      if (SerialReader::SerialLibrary::markerKey(resumePath(), key))
+        SerialReader::openSerialShelf(renderer, mappedInput, key);
+      return true;
+    }
+    return false;
+  }
+#endif
   return ReaderUtils::handleBackNavigation(mappedInput, activityManager, bookPath.c_str(),
                                            {this, [](void* ctx) { static_cast<ReaderActivity*>(ctx)->onGoHome(); }});
 }

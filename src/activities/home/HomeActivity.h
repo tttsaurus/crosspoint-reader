@@ -23,6 +23,9 @@ class HomeActivity final : public Activity {
   // enabled, otherwise OPDS when a server is configured. NONE hides the slot.
   // NetworkModeSelectionActivity lists OPDS in exactly the other cases.
   HomeMenuItem slotItem() const {
+#if defined(CROSSPOINT_SERIAL_READER)
+    return HomeMenuItem::SERIAL_BOOKS;
+#endif
     if (hasPlugins) return HomeMenuItem::PLUGINS;
     return hasOpdsServers ? HomeMenuItem::OPDS_BROWSER : HomeMenuItem::NONE;
   }
@@ -79,6 +82,9 @@ class HomeActivity final : public Activity {
   void onFileTransferOpen();
   void onOpdsBrowserOpen();
   void onPluginsOpen();
+#if defined(CROSSPOINT_SERIAL_READER)
+  void onSerialBooksOpen();
+#endif
 
   int getMenuItemCount() const;
   bool storeCoverBuffer();    // Store frame buffer for cover image

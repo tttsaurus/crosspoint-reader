@@ -1,4 +1,7 @@
 #include "HomeActivity.h"
+#if defined(CROSSPOINT_SERIAL_READER)
+#include "serial/SerialLibrary.h"
+#endif
 
 #include <Bitmap.h>
 #include <Epub.h>
@@ -252,7 +255,10 @@ void HomeActivity::onEnter() {
     resolveGridCoverPaths();
     const HomeMenuItem slot = slotItem();
     coverGridUi->begin(recentBooks,
-                       slot == HomeMenuItem::PLUGINS        ? CoverGridHomeUi::SlotTab::PLUGINS
+                       slot == HomeMenuItem::PLUGINS ? CoverGridHomeUi::SlotTab::PLUGINS
+#if defined(CROSSPOINT_SERIAL_READER)
+                       : slot == HomeMenuItem::SERIAL_BOOKS ? CoverGridHomeUi::SlotTab::SerialBooks
+#endif
                        : slot == HomeMenuItem::OPDS_BROWSER ? CoverGridHomeUi::SlotTab::OPDS
                                                             : CoverGridHomeUi::SlotTab::NONE,
                        hasContinueReading);
@@ -334,6 +340,11 @@ void HomeActivity::loop() {
       case HomeMenuItem::PLUGINS:
         onPluginsOpen();
         break;
+#if defined(CROSSPOINT_SERIAL_READER)
+      case HomeMenuItem::SERIAL_BOOKS:
+        onSerialBooksOpen();
+        break;
+#endif
       case HomeMenuItem::OPDS_BROWSER:
         onOpdsBrowserOpen();
         break;
@@ -558,8 +569,13 @@ void HomeActivity::render(RenderLock&&) {
   std::vector<UIIcon> menuIcons = {Folder, Library, Transfer, Settings};
 
   if (slotItem() != HomeMenuItem::NONE) {
+#if defined(CROSSPOINT_SERIAL_READER)
+    menuItems.insert(menuItems.begin() + 2, tr(STR_SERIAL_BOOKS));
+    menuIcons.insert(menuIcons.begin() + 2, Book);
+#else
     menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
     menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Book);
+#endif
   }
 
   if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
@@ -605,3 +621,6 @@ void HomeActivity::onFileTransferOpen() { activityManager.goToFileTransfer(); }
 void HomeActivity::onOpdsBrowserOpen() { activityManager.goToBrowser(); }
 
 void HomeActivity::onPluginsOpen() { activityManager.goToPlugins(); }
+#if defined(CROSSPOINT_SERIAL_READER)
+void HomeActivity::onSerialBooksOpen() { SerialReader::openSerialShelf(renderer, mappedInput); }
+#endif

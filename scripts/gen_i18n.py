@@ -123,6 +123,7 @@ def parse_yaml_file(filepath: str) -> Dict[str, str]:
 def load_translations(
     translations_dir: str,
     verbose: bool = False,
+    serial_reader: bool = True,
 ) -> Tuple[List[str], List[str], List[str], List[str], Dict[str, List[str]], List[Set[str]]]:
     """
     Read every YAML file in *translations_dir* and return:
@@ -138,7 +139,7 @@ def load_translations(
     if not yaml_dir.is_dir():
         raise FileNotFoundError(f"Translations directory not found: {translations_dir}")
 
-    yaml_files = sorted(yaml_dir.glob("*.yaml"))
+    yaml_files = sorted(f for f in yaml_dir.glob("*.yaml") if serial_reader or not f.name.startswith("serial-"))
     if not yaml_files:
         raise FileNotFoundError(f"No .yaml files found in {translations_dir}")
 
@@ -878,6 +879,7 @@ def main(
     strip_unused: bool = False,
     verbose: bool = False,
     builtin_langs: Optional[str] = None,
+    serial_reader: bool = True,
 ) -> None:
     # Default paths (relative to project root)
     default_translations_dir = "lib/I18n/translations"
@@ -911,14 +913,21 @@ def main(
 
     try:
         languages, language_names, language_bcp47, string_keys, translations, inherited_sets = (
-            load_translations(translations_dir, verbose)
+            load_translations(translations_dir, verbose, serial_reader)
         )
         builtin = parse_builtin_langs(builtin_langs, languages)
+
+        if not serial_reader:
+            string_keys = [k for k in string_keys if not k.startswith("STR_SERIAL_")]
+            translations = {k: v for k, v in translations.items() if not k.startswith("STR_SERIAL_")}
+            inherited_sets = [{k for k in keys if not k.startswith("STR_SERIAL_")} for keys in inherited_sets]
 
         # --- Unused-string detection ---
         scan_dirs = [d for d in src_dirs if os.path.isdir(d)]
         if scan_dirs:
             used_keys = find_used_string_keys(scan_dirs)
+            if not serial_reader:
+                used_keys = {k for k in used_keys if not k.startswith("STR_SERIAL_")}
             unused_set = set(report_unused_keys(string_keys, used_keys))
         else:
             used_keys = set(string_keys)
@@ -1074,4 +1083,10 @@ else:
         main(
             strip_unused=True,
             builtin_langs=env.GetProjectOption("custom_i18n_builtin_langs", "all"),
+            serial_reader=any(
+                (define[0] if isinstance(define, (tuple, list)) else define) == "CROSSPOINT_SERIAL_READER"
+                for define in list(env.get("CPPDEFINES", [])) + list(
+                    env.ParseFlags(env.get("BUILD_FLAGS", [])).get("CPPDEFINES", [])
+                )
+            ),
         )

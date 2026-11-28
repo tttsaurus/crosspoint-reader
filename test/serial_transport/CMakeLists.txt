@@ -1,0 +1,5 @@
+add_executable(serial_transport_test SerialTransportTest.cpp ${REPO_ROOT}/src/serial/SerialTransport.cpp)
+target_compile_definitions(serial_transport_test PRIVATE CROSSPOINT_SERIAL_READER)
+target_include_directories(serial_transport_test PRIVATE stubs ../serial_store/stubs ${REPO_ROOT}/src/serial)
+target_link_libraries(serial_transport_test PRIVATE GTest::gtest_main crosspoint_test_common)
+gtest_discover_tests(serial_transport_test)

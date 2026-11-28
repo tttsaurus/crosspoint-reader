@@ -55,6 +55,9 @@
 #include "util/ScreenshotUtil.h"
 #include "util/SlideSwitch.h"
 #include "util/Timezones.h"
+#if defined(CROSSPOINT_SERIAL_READER)
+#include "serial/SerialSession.h"
+#endif
 
 #if CROSSPOINT_VECTOR_FONTS
 // Rendering (incl. FreeType TTF rasterization) runs on the Arduino loop task.
@@ -567,6 +570,9 @@ static bool holdSleepWhileUsbPowered() {
 
 // Enter deep sleep mode
 void enterDeepSleep(bool fromTimeout = false) {
+#if defined(CROSSPOINT_SERIAL_READER)
+  if (!SerialReader::serialSession().beforeTransition()) return;
+#endif
   HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
   APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
 
@@ -581,9 +587,14 @@ void enterDeepSleep(bool fromTimeout = false) {
   // Stop Bluetooth before plugin delivery can start WiFi; a timeout defers delivery.
   deepSleepInProgress = true;
   const bool bluetoothStopped = bleturner::beforeSleep(2000);
+  bool allowSleepNetwork = bluetoothStopped;
+#if defined(CROSSPOINT_SERIAL_READER)
+  std::string serialKey;
+  if (SerialReader::SerialLibrary::markerKey(APP_STATE.openEpubPath, serialKey)) allowSleepNetwork = false;
+#endif
   if (!bluetoothStopped) LOG_ERR("SLP", "Bluetooth did not stop; deferring sleep-event delivery");
   sleepJoinFailed = false;
-  deliverSleepPluginEvents(bluetoothStopped);
+  deliverSleepPluginEvents(allowSleepNetwork);
 
   const bool isQuickResumeSleep =
       SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME ||
@@ -604,7 +615,7 @@ void enterDeepSleep(bool fromTimeout = false) {
     Storage.remove(SLEEP_FRAME_FILE);
   }
 
-  syncBookOnSleep(bluetoothStopped);
+  syncBookOnSleep(allowSleepNetwork);
 
   // Tear down WiFi so the modem power domain isn't held alive across deep sleep.
   // Wake from deep sleep is effectively a chip reset, so no state needs to survive.

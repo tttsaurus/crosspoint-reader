@@ -20,8 +20,21 @@
 #include "ReaderActivity.h"
 #include "ReaderToolbarUi.h"
 #include "components/OptionPopup.h"
+#if defined(CROSSPOINT_SERIAL_READER)
+#include "serial/SerialLibrary.h"
+#endif
 
 class EpubReaderActivity final : public ReaderActivity {
+#if defined(CROSSPOINT_SERIAL_READER)
+  std::unique_ptr<SerialReader::SerialContext> serialContext;
+  bool serialPinned = false;
+  bool serialInitialPage = true;
+  bool isSerialBook() const override { return serialContext != nullptr; }
+  const std::string& resumePath() const override { return serialContext ? serialContext->resumePath : bookPath; }
+  bool turnSerialChapter(bool forward);
+  bool flushSerialProgress();
+  bool reserveSerialLayout();
+#endif
 #ifdef BOARD_HAS_PSRAM
   // Reused for this reader's lifetime; never consumes internal RAM.
   HalMemory::PsramBuffer grayPlanes;
@@ -253,14 +266,30 @@ class EpubReaderActivity final : public ReaderActivity {
   // Wi-Fi join + SNTP for a loan whose date could not be verified, then a
   // clean re-open of the book.
   void beginLoanTimeSync();
-  std::string getBookTitle() const override { return epub ? epub->getTitle() : ""; }
-  std::string getBookAuthor() const override { return epub ? epub->getAuthor() : ""; }
+  std::string getBookTitle() const override {
+#if defined(CROSSPOINT_SERIAL_READER)
+    if (serialContext) return serialContext->book.title;
+#endif
+    return epub ? epub->getTitle() : "";
+  }
+  std::string getBookAuthor() const override {
+#if defined(CROSSPOINT_SERIAL_READER)
+    if (serialContext) return serialContext->book.author;
+#endif
+    return epub ? epub->getAuthor() : "";
+  }
   std::string getBookThumbBmpPath() const override { return epub ? epub->getThumbBmpPath() : ""; }
   int getProgressBasisPoints() const override;
   void renderBook() override;
   void onEndOfBookRendered() override;
 
  public:
+#if defined(CROSSPOINT_SERIAL_READER)
+  static std::unique_ptr<EpubReaderActivity> createSerial(GfxRenderer& renderer, MappedInputManager& input,
+                                                          std::unique_ptr<SerialReader::SerialContext> context);
+  void onEnter() override;
+  void onExit() override;
+#endif
   explicit EpubReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string bookPath,
                               bool allowFastInitialRefresh)
       : ReaderActivity("EpubReader", renderer, mappedInput, std::move(bookPath), allowFastInitialRefresh) {}

@@ -7,6 +7,9 @@
 #include <memory>
 #include <string>
 #include <vector>
+#if defined(CROSSPOINT_SERIAL_READER)
+#include "FileWriteBudget.h"
+#endif
 
 class HalFile;
 
@@ -86,6 +89,9 @@ class HalFile : public Print {
   friend class HalStorage;
   class Impl;
   std::unique_ptr<Impl> impl;
+#if defined(CROSSPOINT_SERIAL_READER)
+  FileWriteBudget writeBudget;
+#endif
   explicit HalFile(std::unique_ptr<Impl> impl);
 
  public:
@@ -114,6 +120,10 @@ class HalFile : public Print {
   size_t write(const uint8_t* buf, size_t count) override;
   size_t write(const void* buf, size_t count);
   size_t write(uint8_t b) override;
+#if defined(CROSSPOINT_SERIAL_READER)
+  void setWriteLimit(uint32_t bytes) { writeBudget.set(bytes); }
+  bool writeLimitReached() const { return writeBudget.wasRejected(); }
+#endif
   bool isDirectory() const;
   void rewindDirectory();
   bool close();

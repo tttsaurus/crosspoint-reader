@@ -416,6 +416,9 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
     if (!reusedHtml) Storage.remove(tmpHtmlPath.c_str());
     return false;
   }
+#if defined(CROSSPOINT_SERIAL_READER)
+  file.setWriteLimit(cacheWriteLimit);
+#endif
   // Header is written with the incomplete-version sentinel; finalizeBuild() commits it.
   writeSectionFileHeader(spec);
 
@@ -522,6 +525,13 @@ bool Section::buildSomeMore(const int maxPages, bool (*yieldNow)()) {
   const int startCount = builtPageCount_;
   for (;;) {
     const auto status = build_->parser->parseStep();
+#if defined(CROSSPOINT_SERIAL_READER)
+    if (file.writeLimitReached()) {
+      LOG_ERR("SCT", "Section cache write budget exhausted");
+      abandonBuild();
+      return false;
+    }
+#endif
     if (status == ChapterHtmlSlimParser::ParseStatus::Error) {
       LOG_ERR("SCT", "Parse error during incremental build");
       abandonBuild();
@@ -736,6 +746,9 @@ bool Section::commitBuildFile(const uint8_t version, const uint32_t bytesConsume
     serialization::writePod(file, totalBytes);
   }
 
+#if defined(CROSSPOINT_SERIAL_READER)
+  if (file.writeLimitReached()) return failCommit();
+#endif
   // Patch header with the built page count and section offsets...
   file.seek(HEADER_SIZE - sizeof(uint32_t) * 5 - sizeof(builtPageCount_));
   serialization::writePod(file, builtPageCount_);
