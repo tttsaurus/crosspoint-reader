@@ -2,7 +2,11 @@
 
 The optional `x4c-serial` build uses square theme controls. Icons and display
 refresh policy are unchanged. Stock builds retain their original corner radii.
-The existing UI Font and Reader Font Family settings remain independent.
+The UI Font and Book Font settings remain independent. Settings > Reader includes
+a direct Book Font entry; the full Text Settings screen also keeps its Font tab.
+The menu selector lists installed UI-capable SD fonts; the book selector lists
+installed reader fonts. Neither selector offers CrossPoint-Default. If no
+compatible SD font is available, the firmware's built-in fonts remain in use.
 
 Use Ark Pixel 12px Proportional (the supplied `zh_tw` face) for menus and Source
 Han Sans HW for book text. The font installer keeps the UI language preference;
@@ -53,13 +57,20 @@ atomically; rerun setup after an interrupted installation. Do not run it while
 the simulator or reader is accessing the SD. Keep the supplied font license
 notices when copying fonts to another card.
 
+Flashing firmware does not install these SD assets. For a physical reader, open
+File Transfer > USB Drive, mount its SD card, and pass that mount point to
+`--sd`. The default `fs_` folder belongs to the simulator only. Safely unmount
+the card before leaving USB Drive, then restart the reader so it discovers the
+installed families. A boot log reporting zero font families means the assets
+were not installed on the card or could not be loaded.
+
 For the supplied files, the UI assets occupy about 7.3 MiB and the reader TTF
 about 34 MiB of SD storage. The existing font loaders stream glyph data and keep
 bounded caches; the TTF prefix cache is capped at 1 MiB and requires the existing
 PSRAM headroom check. These files are separate from the serial chapter cache.
 Desktop tests do not establish device RAM or timing limits.
 
-To undo the selection, choose another UI Font and Reader Font Family in Settings,
+To undo the selection, choose another UI Font and Book Font in Settings,
 or restore the saved settings while the application is stopped. Re-enable
 Publisher Fonts if desired. Removing fonts alone causes the existing built-in
 fallback; it does not restore preferences.

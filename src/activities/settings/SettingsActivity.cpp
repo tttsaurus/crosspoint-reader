@@ -139,6 +139,7 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::General, StrId::STR_LANGUAGE, SettingAction::Language);
   addAction(SettingsSection::General, StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts);
   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
+  addAction(SettingsSection::Reader, StrId::STR_BOOK_FONT, SettingAction::BookFont);
   addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
   if (section == SettingsSection::Controls) {
     if (controlsGroup == ControlsGroup::Root) {
@@ -479,6 +480,7 @@ void SettingsActivity::toggleSelectedSetting() {
                                });
         break;
       case SettingAction::TextSettings:
+      case SettingAction::BookFont:
         startActivityForResult(std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(),
                                                                       TextSettingsActivity::Tab::Family),
                                [this](const ActivityResult&) {
@@ -499,8 +501,7 @@ void SettingsActivity::toggleSelectedSetting() {
       case SettingAction::UiFont: {
         const auto& families = sdFontSystem.registry().getFamilies();
         std::vector<std::string> options;
-        options.reserve(families.size() + 1);
-        options.emplace_back(tr(STR_DEFAULT_VALUE));
+        options.reserve(families.size());
         int current = 0;
         for (const auto& fam : families) {
           if (!SdCardFontSystem::supportsUiFont(fam)) continue;
@@ -508,15 +509,17 @@ void SettingsActivity::toggleSelectedSetting() {
           options.push_back(fam.name);
         }
         optionPopup.show(StrId::STR_UI_FONT, std::move(options), current, [this](const int idx) {
-          const char* name = idx == 0 ? "" : optionPopup.optionLabel(idx);
+          char selectedName[sizeof(SETTINGS.uiFontFamilyName)];
+          snprintf(selectedName, sizeof(selectedName), "%s", optionPopup.optionLabel(idx));
           bool applied;
           {
             RenderLock lock;
-            if (strcmp(name, sdFontSystem.activeUiFontName()) == 0 && strcmp(name, SETTINGS.uiFontFamilyName) == 0)
+            if (strcmp(selectedName, sdFontSystem.activeUiFontName()) == 0 &&
+                strcmp(selectedName, SETTINGS.uiFontFamilyName) == 0)
               return;
             char previous[sizeof(SETTINGS.uiFontFamilyName)];
             snprintf(previous, sizeof(previous), "%s", sdFontSystem.activeUiFontName());
-            applied = sdFontSystem.applyUiFont(renderer, name);
+            applied = sdFontSystem.applyUiFont(renderer, selectedName);
             if (!applied && previous[0] != '\0') sdFontSystem.applyUiFont(renderer, previous);
             resetUi();
             if (!applied) {
@@ -526,11 +529,12 @@ void SettingsActivity::toggleSelectedSetting() {
             }
           }
           if (!applied) return;
-          if (strcmp(name, SETTINGS.uiFontFamilyName) != 0) {
-            snprintf(SETTINGS.uiFontFamilyName, sizeof(SETTINGS.uiFontFamilyName), "%s", name);
+          if (strcmp(selectedName, SETTINGS.uiFontFamilyName) != 0) {
+            snprintf(SETTINGS.uiFontFamilyName, sizeof(SETTINGS.uiFontFamilyName), "%s", selectedName);
             SETTINGS.saveToFile();
           }
           rebuildSettings();
+          requestUpdate();
         });
         requestUpdate();
         return;
@@ -623,7 +627,10 @@ void SettingsActivity::openSleepTimeoutPicker() {
 std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
   if (setting.action == SettingAction::UiFont) {
     const char* name = sdFontSystem.activeUiFontName();
-    return name[0] == '\0' ? tr(STR_DEFAULT_VALUE) : name;
+    return name[0] == '\0' ? tr(STR_CROSSPOINT_DEFAULT) : name;
+  }
+  if (setting.action == SettingAction::BookFont) {
+    return SETTINGS.sdFontFamilyName[0] == '\0' ? tr(STR_CROSSPOINT_DEFAULT) : SETTINGS.sdFontFamilyName;
   }
   if (setting.action == SettingAction::Plugins) return SETTINGS.pluginsEnabled ? tr(STR_ENABLED) : tr(STR_DISABLED);
   if (setting.type == SettingType::ENUM && setting.valuePtr != nullptr) {

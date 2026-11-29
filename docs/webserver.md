@@ -124,7 +124,7 @@ Choose the folder that contains one font family; the picker selects folders,
 not single files. The server validates the font family name, filename, and
 font magic bytes before accepting the upload.
 
-Installed fonts appear in **Settings > Reader > Font Family** after the font
+Installed fonts appear in **Settings > Reader > Book Font** after the font
 registry refreshes.
 
 On devices with external RAM enabled in CrossPoint, you can use TTF/OTF/TTC

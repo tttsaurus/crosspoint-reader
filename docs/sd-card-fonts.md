@@ -22,7 +22,7 @@ OTF files through File Transfer.
 1. Connect your CrossPoint reader to Wi-Fi
 2. Go to **Settings > Reader > Manage Fonts**
 3. Browse available font families and tap to download
-4. Downloaded fonts appear immediately in **Settings > Reader > Font Family**
+4. Downloaded fonts appear immediately in **Settings > Reader > Book Font**
 
 ### Option 2: Upload via web browser
 
@@ -67,7 +67,7 @@ OTF files through File Transfer.
 If CrossPoint enables external RAM on your device, copy a `.ttf`, `.otf`, or
 `.ttc` file directly into `/fonts/` or `/.fonts/`. The filename without its
 extension becomes the family name. For example, `/fonts/Bookerly.ttf` appears as
-`Bookerly` in **Settings > Reader > Font Family**.
+`Bookerly` in **Settings > Reader > Book Font**.
 
 For a family with separate styles, put its files in one subfolder. The folder
 name becomes the family name. For example:
@@ -99,8 +99,9 @@ appear in the picker.
 
 The selected font is used for menus, library titles, and other interface text.
 The reader uses the built-in font for any characters missing from the selected
-font. If neither font covers a character, the reader skips it. Choose
-**Default** to restore the built-in menu fonts. USB Drive uses built-in fonts.
+font. If neither font covers a character, the reader skips it. The menu font
+picker lists installed UI-capable SD fonts; when none is selected or available,
+the built-in menu fonts remain in use. USB Drive uses built-in fonts.
 File Transfer switches to built-in fonts when the web server starts.
 
 ## Non-Latin Scripts Fallback in the User Interface
@@ -109,9 +110,9 @@ The built-in UI fonts lack characters from scripts such as Chinese, Japanese,
 and Korean. The reader can show replacement boxes in titles and file names
 even when the book text itself renders correctly.
 
-When **UI Font** is set to **Default**, CrossPoint can reuse the font you
-selected for reading. If a title contains a character the built-in font
-cannot draw, CrossPoint can use your SD card font for the whole title.
+When no SD **UI Font** is selected, CrossPoint can reuse the font you selected
+for reading. If a title contains a character the built-in font cannot draw,
+CrossPoint can use your SD card font for the whole title.
 
 The fallback is **size-matched**. The built-in UI fonts render at 8 pt
 (small/author lines), 10 pt (list rows) and 12 pt (book-cover titles, headers),
@@ -146,9 +147,9 @@ When converting your own font, include the UI sizes:
       --name MyCJKFont \
       --output-dir ./MyCJKFont/
 
-With **UI Font** set to **Default**:
+With no SD **UI Font** selected:
 
-- Select a non-Latin-capable SD font under **Settings > Reader > Font Family**
+- Select a non-Latin-capable SD font under **Settings > Reader > Book Font**
   (see [Installing Fonts](#installing-fonts) and the interval presets for
   `.cpfont` under [Converting Custom Fonts](#converting-custom-fonts)). That
   single selection drives both book content *and* size-matched fallback in
@@ -189,7 +190,7 @@ device:
 
 - **Fonts.** The families above are on the font download page and already
   carry shaping data and Latin letters. Select one under
-  **Settings > Reader > Font Family**.
+  **Settings > Reader > Book Font**.
 - **Language.** Text is shaped in the book's language (its `dc:language`), so
   fonts that draw a script differently per language get it right: Marathi and
   Nepali use their own Devanagari letterforms and digits.
@@ -214,8 +215,8 @@ device:
 - **Fonts without shaping data** still get their vowel signs in the right
   order, but conjuncts show a visible virama (प्‌र, প্‌র).
 
-With **UI Font** set to **Default**, book titles and other interface text in
-these scripts can use the selected reader family as a size-matched fallback.
+With no SD **UI Font** selected, book titles and other interface text in these
+scripts can use the selected reader family as a size-matched fallback.
 That is why these families include 8 and 10 pt files.
 
 On the X3 and X4, the first time an Indic font is used its shaping tables

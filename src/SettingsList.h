@@ -24,24 +24,22 @@
 #include "util/DictionaryRegistry.h"
 #include "util/SlideSwitch.h"
 
-// Build the font family setting dynamically. When registry is non-null, SD card fonts
-// are appended after the built-in fonts. Otherwise only built-in fonts are listed.
+// Build the font family setting dynamically from selectable SD card families.
 inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
-  // The render code checks enumStringValues first, then enumValues, so with SD
-  // fonts present every option (built-in first) is listed as a string.
+  // SD font families are exposed as string options. The built-in fallback is
+  // intentionally not selectable here.
   std::vector<std::string> allStringValues;
   if (registry && registry->getFamilyCount() > 0) {
     const auto& families = registry->getFamilies();
-    allStringValues.reserve(CrossPointSettings::BUILTIN_FONT_COUNT + families.size());
-    allStringValues.push_back(I18N.get(StrId::STR_NOTO_SANS));
-    std::transform(families.begin(), families.end(), std::back_inserter(allStringValues),
-                   [](const SdCardFontFamilyInfo& f) { return f.name; });
+    allStringValues.reserve(families.size());
+    for (const auto& family : families) {
+      if (family.name != "ArkPixelUI") allStringValues.push_back(family.name);
+    }
   }
 
   SettingInfo s;
   s.nameId = StrId::STR_FONT_FAMILY;
   s.type = SettingType::ENUM;
-  s.enumValues = {StrId::STR_NOTO_SANS};
   s.enumStringValues = std::move(allStringValues);
   s.key = "fontFamily";
   s.category = StrId::STR_CAT_READER;
@@ -50,29 +48,33 @@ inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
   // The lambdas read the registry instead of copying the names: it is only
   // rescanned while no list built from it is in use, so the indexes match.
   s.valueGetter = [registry]() -> uint8_t {
-    // If an SD card font is selected, find its index
+    // If an SD card font is selected, find its visible index.
     if (registry && SETTINGS.sdFontFamilyName[0] != '\0') {
       const auto& families = registry->getFamilies();
-      for (size_t i = 0; i < families.size(); i++) {
-        if (families[i].name == SETTINGS.sdFontFamilyName) {
-          return static_cast<uint8_t>(CrossPointSettings::BUILTIN_FONT_COUNT + i);
+      size_t visibleIndex = 0;
+      for (const auto& family : families) {
+        if (family.name == "ArkPixelUI") continue;
+        if (family.name == SETTINGS.sdFontFamilyName) {
+          return static_cast<uint8_t>(visibleIndex);
         }
+        visibleIndex++;
       }
-      // SD font name not found in registry — fall through to built-in
+      // SD font name not found in registry.
     }
-    return SETTINGS.fontFamily < CrossPointSettings::BUILTIN_FONT_COUNT ? SETTINGS.fontFamily : 0;
+    return static_cast<uint8_t>(-1);
   };
 
   s.valueSetter = [registry](uint8_t v) {
-    if (v < CrossPointSettings::BUILTIN_FONT_COUNT) {
-      SETTINGS.fontFamily = v;
-      SETTINGS.sdFontFamilyName[0] = '\0';
-    } else if (registry) {
-      const size_t sdIdx = v - CrossPointSettings::BUILTIN_FONT_COUNT;
+    if (registry) {
+      const size_t sdIdx = v;
       const auto& families = registry->getFamilies();
-      if (sdIdx < families.size()) {
-        strncpy(SETTINGS.sdFontFamilyName, families[sdIdx].name.c_str(), sizeof(SETTINGS.sdFontFamilyName) - 1);
+      size_t visibleIndex = 0;
+      for (const auto& family : families) {
+        if (family.name == "ArkPixelUI") continue;
+        if (visibleIndex++ != sdIdx) continue;
+        strncpy(SETTINGS.sdFontFamilyName, family.name.c_str(), sizeof(SETTINGS.sdFontFamilyName) - 1);
         SETTINGS.sdFontFamilyName[sizeof(SETTINGS.sdFontFamilyName) - 1] = '\0';
+        break;
       }
     }
   };
@@ -338,7 +340,7 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
 // Replaces the font family and size entries with options built from the fonts
 // present; other entries are left unchanged.
 inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry) {
-  if (s.nameId == StrId::STR_FONT_FAMILY && registry && registry->getFamilyCount() > 0) {
+  if (s.nameId == StrId::STR_FONT_FAMILY && registry) {
     s = buildFontFamilySetting(registry);
   } else if (s.nameId == StrId::STR_FONT_SIZE) {
     // Unconditional: even with no SD fonts installed the sizes come from the

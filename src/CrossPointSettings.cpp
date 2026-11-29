@@ -99,12 +99,8 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   doc["fontFamily"] = STORED_NOTOSANS;
   doc["fontSize"] = fontPointSize;
   // SD card font family name — not in SettingsList, save manually
-  if (sdFontFamilyName[0] != '\0') {
-    doc["sdFontFamilyName"] = sdFontFamilyName;
-  }
-  if (uiFontFamilyName[0] != '\0') {
-    doc["uiFontFamilyName"] = uiFontFamilyName;
-  }
+  doc["sdFontFamilyName"] = sdFontFamilyName;
+  doc["uiFontFamilyName"] = uiFontFamilyName;
   // Dictionary folder name — uses dynamic getter/setter in SettingsList, save manually
   if (dictionaryName[0] != '\0') {
     doc["dictionaryName"] = dictionaryName;
@@ -287,10 +283,13 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   }
 
   // SD card font family name — not in SettingsList, load manually
-  const char* sfn = doc["sdFontFamilyName"] | "";
+  const bool hasReaderFontName = doc["sdFontFamilyName"].is<const char*>();
+  const char* sfn = hasReaderFontName ? doc["sdFontFamilyName"].as<const char*>()
+                                      : (storedFontFamily == STORED_NOTOSANS ? "SourceHanHW" : "");
   strncpy(sdFontFamilyName, sfn, sizeof(sdFontFamilyName) - 1);
   sdFontFamilyName[sizeof(sdFontFamilyName) - 1] = '\0';
-  const char* ufn = doc["uiFontFamilyName"] | "";
+  const char* ufn =
+      doc["uiFontFamilyName"].is<const char*>() ? doc["uiFontFamilyName"].as<const char*>() : "ArkPixelUI";
   strncpy(uiFontFamilyName, ufn, sizeof(uiFontFamilyName) - 1);
   uiFontFamilyName[sizeof(uiFontFamilyName) - 1] = '\0';
   if (sdFontFamilyName[0] == '\0') {
@@ -303,6 +302,8 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
         break;
     }
   }
+  if (!hasReaderFontName) needsResave = true;
+  if (!doc["uiFontFamilyName"].is<const char*>()) needsResave = true;
   if (storedFontFamily != STORED_NOTOSANS) needsResave = true;
   // Dictionary folder name — uses dynamic getter/setter in SettingsList, load manually
   copyToField(dictionaryName, doc["dictionaryName"] | "", sizeof(dictionaryName));
