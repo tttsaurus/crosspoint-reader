@@ -8,6 +8,8 @@ sys.path.insert(0, str(root / "scripts/simulator"))
 from prepare import prepare
 simulator = prepare(root)
 env.Append(CFLAGS=["-std=gnu17"])
+# Match the firmware's vector-font rasterizer for visual and timing checks.
+env.Append(CPPDEFINES=[("FREEINK_FONT_ENABLE_AUTOHINT", 1), ("FREEINK_FONT_ENABLE_CFF", 1)])
 # AnimatedGIF uses millis()/delay() even in its non-Arduino build.
 env.Append(CXXFLAGS=["-include", str(root / "scripts/simulator/include/compat.h")])
 env.Prepend(CCFLAGS=["-I" + str(root / "scripts/simulator/include"),

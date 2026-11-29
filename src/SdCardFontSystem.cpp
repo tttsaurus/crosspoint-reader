@@ -61,11 +61,16 @@ constexpr uint32_t sfntTag(const char a, const char b, const char c, const char 
          (static_cast<uint32_t>(static_cast<uint8_t>(c)) << 8) | static_cast<uint32_t>(static_cast<uint8_t>(d));
 }
 
-// Compute the prefix byte count needed to cover the font's lookup/metric tables
-// (cmap, loca, hmtx, kern, etc.) without caching the multi-MB glyf/CFF body.
-// Falls back to min(fileLen, maxPrefix) on TTC collections or unexpected layouts.
-size_t computeTtfPrefixBytes(HalFile& file, const size_t fileLen, const size_t maxPrefix) {
-  const size_t fallback = std::min(fileLen, maxPrefix);
+struct TtfCachePlan {
+  size_t prefixBytes;
+  uint32_t hvarOffset = 0;
+  uint32_t hvarBytes = 0;
+};
+
+// Cache lookup tables without the multi-MB outlines. HVAR can live after glyf;
+// FreeType repeatedly reads its tiny fields even at the default variable weight.
+TtfCachePlan computeTtfCachePlan(HalFile& file, const size_t fileLen, const size_t maxBytes) {
+  const TtfCachePlan fallback{std::min(fileLen, maxBytes)};
   uint8_t hdr[12];
   if (!file.seek(0) || file.read(hdr, sizeof(hdr)) != static_cast<int>(sizeof(hdr))) return fallback;
 
@@ -78,9 +83,11 @@ size_t computeTtfPrefixBytes(HalFile& file, const size_t fileLen, const size_t m
   if (numTables == 0 || numTables > 128) return fallback;
 
   const size_t dirEnd = sizeof(hdr) + static_cast<size_t>(numTables) * 16u;
-  if (dirEnd > fileLen) return fallback;
+  if (dirEnd > fileLen || dirEnd > maxBytes) return fallback;
 
   size_t neededEnd = dirEnd;
+  uint32_t hvarOffset = 0;
+  uint32_t hvarBytes = 0;
   bool foundCoreTable = false;
   uint8_t records[16 * 16];  // 256 B stack chunk (16 table records)
   uint16_t remaining = numTables;
@@ -96,6 +103,10 @@ size_t computeTtfPrefixBytes(HalFile& file, const size_t fileLen, const size_t m
       if (offset > fileLen || length > fileLen - offset) continue;
       const size_t end = static_cast<size_t>(offset) + length;
       switch (tag) {
+        case sfntTag('H', 'V', 'A', 'R'):
+          hvarOffset = offset;
+          hvarBytes = length;
+          break;
         case sfntTag('h', 'e', 'a', 'd'):
         case sfntTag('h', 'h', 'e', 'a'):
         case sfntTag('m', 'a', 'x', 'p'):
@@ -109,8 +120,8 @@ size_t computeTtfPrefixBytes(HalFile& file, const size_t fileLen, const size_t m
         case sfntTag('c', 'v', 't', ' '):
         case sfntTag('f', 'p', 'g', 'm'):
         case sfntTag('p', 'r', 'e', 'p'):
-          if (end > maxPrefix) {
-            if (offset < maxPrefix) return fallback;
+          if (end > maxBytes) {
+            if (offset < maxBytes) return fallback;
             break;
           }
           neededEnd = std::max(neededEnd, end);
@@ -122,7 +133,13 @@ size_t computeTtfPrefixBytes(HalFile& file, const size_t fileLen, const size_t m
     }
     remaining -= batch;
   }
-  return foundCoreTable ? neededEnd : fallback;
+  if (!foundCoreTable) return fallback;
+  TtfCachePlan plan{neededEnd};
+  if (hvarOffset >= neededEnd && hvarBytes <= maxBytes - neededEnd) {
+    plan.hvarOffset = hvarOffset;
+    plan.hvarBytes = hvarBytes;
+  }
+  return plan;
 }
 #endif  // CROSSPOINT_VECTOR_FONTS
 
@@ -693,11 +710,13 @@ void SdCardFontSystem::releaseTtfSources(TtfSource*& sources, const TtfSource* o
   sourceSlotGenerations_[sources == sourceSlots_[1]] = 0;
   for (uint8_t st = 0; st < 4; ++st) {
     TtfSource& s = sources[st];
-    s.bytes.clear();
-    freeink::font::PsramVector<uint8_t>().swap(s.bytes);  // actually release
+    s.bytes.reset();
+    s.prefixBytes = 0;
     if (s.file) s.file.close();
     s.streamed = false;
     s.size = 0;
+    s.hvarOffset = 0;
+    s.hvarBytes = 0;
     s.present = false;
   }
   sources = nullptr;
@@ -770,18 +789,30 @@ bool SdCardFontSystem::openTtfSource(TtfSource& s, const std::string& path) {
   }
   s.file = std::move(f);  // kept open; prefixRead() reads it on demand
   s.streamed = true;
-  // Cache the font's lookup/metric prefix (cmap, loca, hmtx before glyf) in
-  // PSRAM so each glyph load only needs one SD read. Read the font header
-  // first to calculate the prefix size (capped at 1 MB) and allocate just that
-  // amount of memory to to the prefix, only when there is enough free PSRAM
-  static constexpr size_t kStreamPrefix = 1024 * 1024;
-  const size_t prefix = computeTtfPrefixBytes(s.file, len, kStreamPrefix);
-  if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) > prefix + 256 * 1024) {
-    s.bytes.resize(prefix);
-    if (s.file.seek(0) && static_cast<size_t>(s.file.read(s.bytes.data(), prefix)) == prefix) {
-      LOG_DBG("SDFS", "Cached %u KB TTF prefix in PSRAM", static_cast<unsigned>(prefix / 1024));
+  s.prefixBytes = 0;
+  s.hvarOffset = 0;
+  s.hvarBytes = 0;
+  // Both regions share the existing 1 MB ceiling and PSRAM headroom check.
+  static constexpr size_t kStreamCache = 1024 * 1024;
+  const auto plan = computeTtfCachePlan(s.file, len, kStreamCache);
+  const size_t cacheBytes = plan.prefixBytes + plan.hvarBytes;
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) > cacheBytes + 256 * 1024) {
+    s.bytes = HalMemory::allocatePsram(cacheBytes);
+    if (!s.bytes) LOG_ERR("SDFS", "OOM: TTF stream cache (%u bytes); streaming", static_cast<unsigned>(cacheBytes));
+    const bool prefixOk = s.bytes && s.file.seek(0) &&
+                          static_cast<size_t>(s.file.read(s.bytes.get(), plan.prefixBytes)) == plan.prefixBytes;
+    const bool hvarOk =
+        plan.hvarBytes == 0 ||
+        (prefixOk && s.file.seek(plan.hvarOffset) &&
+         static_cast<size_t>(s.file.read(s.bytes.get() + plan.prefixBytes, plan.hvarBytes)) == plan.hvarBytes);
+    if (prefixOk && hvarOk) {
+      s.prefixBytes = plan.prefixBytes;
+      s.hvarOffset = plan.hvarOffset;
+      s.hvarBytes = plan.hvarBytes;
+      LOG_DBG("SDFS", "Cached %u KB TTF prefix + %u KB HVAR in PSRAM", static_cast<unsigned>(plan.prefixBytes / 1024),
+              static_cast<unsigned>(plan.hvarBytes / 1024));
     } else {
-      freeink::font::PsramVector<uint8_t>().swap(s.bytes);  // fall back to pure streaming
+      s.bytes.reset();  // fall back to pure streaming
     }
   }
   LOG_DBG("SDFS", "Streaming TTF %s (%u KB) from SD", path.c_str(), static_cast<unsigned>(len / 1024));
@@ -790,9 +821,8 @@ bool SdCardFontSystem::openTtfSource(TtfSource& s, const std::string& path) {
   return true;
 }
 
-// Streamed-source read: serve from the PSRAM prefix cache when the range is
-// there, hit SD only for the tail (glyf outlines). A read straddling the
-// boundary splits across both.
+// The prefix and optional HVAR table share one allocation. Outline reads still
+// stream from SD; requests crossing a cached region retain the file's semantics.
 unsigned long SdCardFontSystem::prefixRead(void* ctx, const unsigned long offset, unsigned char* buffer,
                                            const unsigned long count) {
   auto* s = static_cast<TtfSource*>(ctx);
@@ -803,13 +833,20 @@ unsigned long SdCardFontSystem::prefixRead(void* ctx, const unsigned long offset
     }
     return read;
   };
-  const unsigned long cached = s->bytes.size();
+  const unsigned long cached = s->prefixBytes;
   if (offset < cached) {
-    const unsigned long fromCache = (offset + count <= cached) ? count : cached - offset;
+    const unsigned long fromCache = std::min(count, cached - offset);
     if (count == 0) return 0;  // seek probe
-    memcpy(buffer, s->bytes.data() + offset, fromCache);
+    memcpy(buffer, s->bytes.get() + offset, fromCache);
     if (fromCache == count) return count;
     return fromCache + readFromCard(offset + fromCache, buffer + fromCache, count - fromCache);
+  }
+  if (s->hvarBytes && offset >= s->hvarOffset) {
+    const unsigned long relative = offset - s->hvarOffset;
+    if (relative < s->hvarBytes && count <= s->hvarBytes - relative) {
+      if (count != 0) memcpy(buffer, s->bytes.get() + cached + relative, count);
+      return count;
+    }
   }
   return readFromCard(offset, buffer, count);
 }
@@ -821,7 +858,7 @@ void SdCardFontSystem::addTtfSources(TtfEpdFont& font, TtfSource* sources) {
     if (s.streamed) {
       font.addStreamSource(st, &SdCardFontSystem::prefixRead, &s, s.size);
     } else {
-      font.addResidentSource(st, s.bytes.data(), static_cast<uint32_t>(s.bytes.size()));
+      font.addResidentSource(st, s.bytes.get(), static_cast<uint32_t>(s.size));
     }
   }
 }

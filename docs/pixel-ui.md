@@ -66,8 +66,14 @@ were not installed on the card or could not be loaded.
 
 For the supplied files, the UI assets occupy about 7.3 MiB and the reader TTF
 about 34 MiB of SD storage. The existing font loaders stream glyph data and keep
-bounded caches; the TTF prefix cache is capped at 1 MiB and requires the existing
-PSRAM headroom check. These files are separate from the serial chapter cache.
+bounded caches. Each open TTF style source has a combined prefix/HVAR cache capped
+at 1 MiB. HVAR stores variable-font advance adjustments; caching it avoids repeated
+small SD reads during face loading and glyph rendering. The supplied Source Han
+file uses 781,932 prefix bytes plus 63,297 HVAR bytes. Reader sizes and UI fallbacks
+sharing a source share this allocation. Admission requires a PSRAM largest block
+larger than the allocation plus 256 KiB; failed allocation or cache reads fall
+back to streaming without allocating internal RAM. These files are separate from
+the serial chapter cache.
 Desktop tests do not establish device RAM or timing limits.
 
 To undo the selection, choose another UI Font and Book Font in Settings,

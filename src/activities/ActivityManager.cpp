@@ -9,6 +9,7 @@
 #include <FsHelpers.h>
 #include <HalDisplay.h>
 #include <HalPowerManager.h>
+#include <I18n.h>
 #include <Memory.h>
 #include <VectorFontSupport.h>
 
@@ -23,6 +24,7 @@
 #include "boot_sleep/SleepActivity.h"
 #include "browser/OpdsBookBrowserActivity.h"
 #include "components/HeaderBackTapTarget.h"
+#include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "home/CrashActivity.h"
 #include "home/FileBrowserActivity.h"
@@ -185,6 +187,11 @@ void ActivityManager::loop() {
         continue;
       }
 
+      if (currentActivity->isBookReaderActivity()) {
+        renderer.cleanupGrayscaleWithFrameBuffer();
+        GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+      }
+
       ++screenVisit;
       ActivityResult pendingResult = std::move(currentActivity->result);
 
@@ -225,6 +232,18 @@ void ActivityManager::loop() {
     } else if (pendingActivity) {
       // Current activity has requested a new activity to be launched
       RenderLock lock;
+
+      // The popup refresh is blocking: show feedback before reader I/O and teardown.
+      // Sleep can preserve the reading page, so leave that transition untouched.
+      const bool leavingBook = pendingAction == PendingAction::Replace &&
+                               ((currentActivity && currentActivity->isBookReaderActivity()) ||
+                                std::any_of(stackActivities.begin(), stackActivities.end(),
+                                            [](const auto& activity) { return activity->isBookReaderActivity(); }));
+      if (pendingAction != PendingAction::ReplaceForSleep && (pendingActivity->isBookReaderActivity() || leavingBook)) {
+        // Drain async chrome and reseed its differential baseline before changing pixels.
+        renderer.cleanupGrayscaleWithFrameBuffer();
+        GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+      }
 
       if (pendingAction == PendingAction::Replace || pendingAction == PendingAction::ReplaceForSleep) {
         // Destroy the current activity
@@ -284,6 +303,11 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
     pendingAction = PendingAction::Replace;
   } else {
     // No current activity, safe to launch immediately
+    if (newActivity && newActivity->isBookReaderActivity()) {
+      RenderLock lock;
+      renderer.cleanupGrayscaleWithFrameBuffer();
+      GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+    }
     currentActivity = std::move(newActivity);
     currentActivity->onEnter();
   }

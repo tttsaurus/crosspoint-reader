@@ -33,6 +33,24 @@ do not point it at a physical reader's mounted SD or copy private device tokens
 into it. The launcher preserves simulator environment variables, so upstream
 scripted input, screen-text logging and screenshots remain available.
 
+To compare reader-font performance, build both revisions with the same font
+engine flags, preserve each simulator binary, then run each separately:
+
+```sh
+.venv/bin/python scripts/benchmark_reader_fonts.py \
+  --binary /path/to/program --output .artifacts/font-bench-before
+```
+
+The benchmark requires SourceHanHW.ttf and ArkPixelUI assets installed as described
+in [pixel-ui.md](pixel-ui.md). It uses a temporary SD, a fixed Chinese EPUB and three
+runs of first opening, cached reopening and switching from a bitmap family to
+Source Han in Text Settings. It saves logs, screenshots, binary/font hashes and
+timings in the new output directory. Compare matching screenshot hashes as well
+as timing medians. Cold means no application layout cache; the OS file cache is
+not flushed. The simulator enables the firmware's auto-hinting and CFF options.
+Desktop timing measures relative host costs; it cannot predict SD latency, device
+heap fragmentation or physical display time. Qualify those on the X4 Classic.
+
 | Key | Action |
 | --- | --- |
 | Up / Down | Side page buttons |

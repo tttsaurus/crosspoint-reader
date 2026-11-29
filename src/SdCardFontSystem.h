@@ -7,7 +7,7 @@
 #include <VectorFontSupport.h>
 
 #if CROSSPOINT_VECTOR_FONTS
-#include <FontPsram.h>  // PsramVector for resident TTF bytes
+#include <HalMemory.h>
 #endif
 
 #include <atomic>
@@ -167,8 +167,11 @@ class SdCardFontSystem {
   // file never sits in RAM. All faces (reader + UI sizes) share these sources.
   struct TtfSource {
     // Resident form: the whole file. Streamed form: a PSRAM prefix cache of the
-    // file head (cmap/loca/hmtx) — empty when PSRAM couldn't fund it.
-    freeink::font::PsramVector<uint8_t> bytes;
+    // file head (cmap/loca/hmtx), then optional HVAR — empty without PSRAM.
+    HalMemory::PsramBuffer bytes;
+    size_t prefixBytes = 0;
+    uint32_t hvarOffset = 0;
+    uint32_t hvarBytes = 0;
     HalFile file;  // open handle (streamed form)
     bool streamed = false;
     unsigned long size = 0;
