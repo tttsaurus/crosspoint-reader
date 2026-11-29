@@ -15,10 +15,10 @@
 #include "fontIds.h"
 
 namespace {
-constexpr int kCoverRadius = 18;
-constexpr int kMenuRadius = 30;
-constexpr int kBottomRadius = 15;
-constexpr int kRowRadius = 20;
+constexpr int kCoverRadius = uiCornerRadius(18);
+constexpr int kMenuRadius = uiCornerRadius(30);
+constexpr int kBottomRadius = uiCornerRadius(15);
+constexpr int kRowRadius = uiCornerRadius(20);
 constexpr int kInteractiveInsetX = 20;
 constexpr int kSelectableRowGap = 6;
 constexpr int kTitleFontId = UI_12_FONT_ID;  // Requested main title size: 12px

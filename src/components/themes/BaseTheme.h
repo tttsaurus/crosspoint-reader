@@ -27,6 +27,15 @@ struct Rect {
   explicit Rect(int x = 0, int y = 0, int width = 0, int height = 0) : x(x), y(y), width(width), height(height) {}
 };
 
+// The downstream serial reader uses square controls; stock themes keep their radii.
+constexpr int uiCornerRadius(const int radius) {
+#if defined(CROSSPOINT_SERIAL_READER)
+  return 0;
+#else
+  return radius;
+#endif
+}
+
 struct ThemeMetrics {
   int batteryWidth;
   int batteryHeight;

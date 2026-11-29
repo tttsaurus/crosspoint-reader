@@ -20,7 +20,7 @@ constexpr ThemeMetrics values = {.batteryWidth = 16,
                                  .listRowHeight = 40,
                                  .listWithSubtitleRowHeight = 60,
                                  .listRowGap = 0,
-                                 .listRowRadius = 6,
+                                 .listRowRadius = uiCornerRadius(6),
                                  .listInset = 20,
                                  .listSidePadding = 8,
                                  .listSelectionStyle = 1,  // light pill
@@ -60,7 +60,7 @@ constexpr ThemeMetrics values = {.batteryWidth = 16,
                                  .popupMarginX = 16,
                                  .popupMarginY = 12,
                                  .popupFrameThickness = 2,
-                                 .popupCornerRadius = 6,
+                                 .popupCornerRadius = uiCornerRadius(6),
                                  .popupTextBold = false,
                                  .popupTextInverted = false,
                                  .popupTextBaselineOffsetY = -2,
@@ -77,9 +77,9 @@ constexpr ThemeMetrics values = {.batteryWidth = 16,
                                  .textFieldNormalThickness = 1,
                                  .textFieldCursorThickness = 3,
                                  .textFieldLineEndOffset = 0,
-                                 .controlRadius = 6,
-                                 .sheetRadius = 6,
-                                 .capsuleRadius = 6};
+                                 .controlRadius = uiCornerRadius(6),
+                                 .sheetRadius = uiCornerRadius(6),
+                                 .capsuleRadius = uiCornerRadius(6)};
 }  // namespace LyraMetrics
 
 class LyraTheme : public BaseTheme {

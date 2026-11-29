@@ -659,6 +659,27 @@ def _pack_loaded_glyph(slot, data_offset, code_point):
     return glyph, packed
 
 
+def _pack_pixel_glyph(slot, data_offset, code_point, scale):
+    """Expand a monochrome native-grid glyph without resampling its pixels."""
+    bitmap = slot.bitmap
+    width, height = bitmap.width * scale, bitmap.rows * scale
+    buf = bitmap.buffer
+    pitch = abs(bitmap.pitch)
+    packed = bytearray((width * height + 3) // 4)
+    for y in range(height):
+        row = y // scale
+        row_offset = (row if bitmap.pitch >= 0 else bitmap.rows - 1 - row) * pitch
+        for x in range(width):
+            source_x = x // scale
+            if buf[row_offset + source_x // 8] & (0x80 >> (source_x % 8)):
+                pixel = y * width + x
+                packed[pixel // 4] |= 3 << (6 - (pixel % 4) * 2)
+    glyph = GlyphProps(width, height, norm_ceil(slot.advance.x) * scale * 16,
+                       slot.bitmap_left * scale, slot.bitmap_top * scale,
+                       len(packed), data_offset, code_point)
+    return glyph, bytes(packed)
+
+
 def rasterize_shaping_glyphs(fontfile, size, load_flags, first_offset, scripts):
     """Rasterize every glyph a complex-script shaper can emit for this font
     when shaping the named scripts.
@@ -690,7 +711,7 @@ def rasterize_shaping_glyphs(fontfile, size, load_flags, first_offset, scripts):
 
 
 def rasterize_font_style(fontfile, size, intervals, style_id=0, force_autohint=False,
-                         fallback_fontfile=None, shaping=True):
+                         fallback_fontfile=None, shaping=True, pixel_grid=None):
     """Rasterize all glyphs for one font style. Returns StyleRasterData."""
     import freetype
 
@@ -702,14 +723,24 @@ def rasterize_font_style(fontfile, size, intervals, style_id=0, force_autohint=F
     # load_glyph() with FT_LOAD_RENDER renders at the active size, so calling
     # it before set_char_size() would waste work at the default size and risk
     # Invalid_Size_Handle on some fonts.
-    face.set_char_size(size << 6, size << 6, 150, 150)
+    pixel_scale = max(1, int(size * 150 / 72 / pixel_grid + 0.5)) if pixel_grid else 1
+    if pixel_grid:
+        face.set_pixel_sizes(0, pixel_grid)
+        print(f"  [{style_label}] Pixel grid: {pixel_grid}px x {pixel_scale}", file=sys.stderr)
+    else:
+        face.set_char_size(size << 6, size << 6, 150, 150)
     ligature_glyph_indices = extract_ligature_glyph_indices_fonttools(fontfile)
     fallback_face = None
     if fallback_fontfile:
         fallback_face = freetype.Face(fallback_fontfile)
-        fallback_face.set_char_size(size << 6, size << 6, 150, 150)
+        if pixel_grid:
+            fallback_face.set_pixel_sizes(0, pixel_grid)
+        else:
+            fallback_face.set_char_size(size << 6, size << 6, 150, 150)
 
     load_flags = freetype.FT_LOAD_RENDER
+    if pixel_grid:
+        load_flags |= freetype.FT_LOAD_TARGET_MONO | freetype.FT_LOAD_MONOCHROME
     if force_autohint:
         load_flags |= freetype.FT_LOAD_FORCE_AUTOHINT
 
@@ -761,7 +792,10 @@ def rasterize_font_style(fontfile, size, intervals, style_id=0, force_autohint=F
                 all_glyphs.append((glyph, b''))
                 continue
 
-            glyph, packed = _pack_loaded_glyph(f.glyph, total_bitmap_size, code_point)
+            if pixel_grid:
+                glyph, packed = _pack_pixel_glyph(f.glyph, total_bitmap_size, code_point, pixel_scale)
+            else:
+                glyph, packed = _pack_loaded_glyph(f.glyph, total_bitmap_size, code_point)
             total_bitmap_size += len(packed)
             all_glyphs.append((glyph, packed))
 
@@ -773,6 +807,8 @@ def rasterize_font_style(fontfile, size, intervals, style_id=0, force_autohint=F
         unsupported = ", ".join(name for name in requested if name not in scripts)
         print(f"  [{style_label}] Shaping: font has no GSUB for {unsupported}, skipped", file=sys.stderr)
     if scripts:
+        if pixel_grid:
+            raise ValueError('Pixel-grid conversion does not support complex-script shaping')
         shaped_glyphs, shaped_count, shaping_section = rasterize_shaping_glyphs(
             fontfile, size, load_flags, total_bitmap_size, scripts)
         all_glyphs.extend(shaped_glyphs)
@@ -789,18 +825,24 @@ def rasterize_font_style(fontfile, size, intervals, style_id=0, force_autohint=F
     # Get font metrics from pipe character (same heuristic as fontconvert.py)
     load_glyph(ord('|'))
 
-    advanceY = norm_ceil(face.size.height)
-    ascender = norm_ceil(face.size.ascender)
-    descender = norm_floor(face.size.descender)
+    advanceY = norm_ceil(face.size.height) * pixel_scale
+    ascender = norm_ceil(face.size.ascender) * pixel_scale
+    descender = norm_floor(face.size.descender) * pixel_scale
 
     print(f"  [{style_label}] Metrics: advanceY={advanceY}, ascender={ascender}, descender={descender}", file=sys.stderr)
     print(f"  [{style_label}] Bitmap: {total_bitmap_size} bytes ({total_bitmap_size / 1024:.1f} KB)", file=sys.stderr)
 
     # --- Extract kerning and ligatures ---
-    ppem = size * 150.0 / 72.0
+    ppem = pixel_grid if pixel_grid else size * 150.0 / 72.0
     all_cps = set(g.code_point for g, _ in all_glyphs)
 
     kern_map = extract_kerning_fonttools(fontfile, all_cps, ppem)
+    if pixel_grid:
+        # Keep advances and kerning on the same integer lattice as the bitmaps.
+        kern_map = {pair: round(value / 16) * pixel_scale * 16 for pair, value in kern_map.items()}
+        kern_map = {pair: value for pair, value in kern_map.items() if value}
+        if any(value < -128 or value > 127 for value in kern_map.values()):
+            raise ValueError('Pixel-grid kerning exceeds the cpfont signed-byte range')
     # SMP codepoints (> U+FFFF) cannot be stored in the uint16 kern codepoint
     # field; drop them before class derivation to avoid a downstream
     # struct.error when packing the binary kern tables.
@@ -900,7 +942,7 @@ def style_sections_total_size(sections):
 # --- File writers ---
 
 def generate_cpfont_multistyle(style_fonts, size, intervals, output_path,
-                               force_autohint=False, fallback_style_fonts=None, shaping=True):
+                               force_autohint=False, fallback_style_fonts=None, shaping=True, pixel_grid=None):
     """Generate a multi-style v4 .cpfont file.
 
     style_fonts: dict of {style_id: fontfile_path} e.g. {0: "Regular.ttf", 2: "Italic.ttf"}
@@ -923,7 +965,7 @@ def generate_cpfont_multistyle(style_fonts, size, intervals, output_path,
             fontfile, size, intervals, style_id=style_id,
             force_autohint=force_autohint,
             fallback_fontfile=fallback_fontfile,
-            shaping=shaping)
+            shaping=shaping, pixel_grid=pixel_grid)
 
     # Pack binary sections for each style
     packed_sections = {}  # style_id -> tuple of section bytearrays
@@ -1030,6 +1072,8 @@ def main():
                         help="Font family name for output filenames (default: derived from font filename).")
     parser.add_argument("--force-autohint", dest="force_autohint", action="store_true",
                         help="Force FreeType auto-hinter instead of native font hinting.")
+    parser.add_argument("--pixel-grid", type=int,
+                        help="Render a monochrome native pixel grid, then enlarge by the nearest positive integer.")
     parser.add_argument("-o", "--output", dest="output",
                         help="Output file path (for single-size mode).")
     parser.add_argument("--output-dir", dest="output_dir",
@@ -1058,6 +1102,8 @@ def main():
                         help="Fallback font file for bold-italic style.")
 
     args = parser.parse_args()
+    if args.pixel_grid is not None and not 1 <= args.pixel_grid <= 128:
+        parser.error('--pixel-grid must be between 1 and 128 pixels')
 
     if args.list_presets:
         print("Available interval presets:")
@@ -1156,7 +1202,7 @@ def main():
             style_fonts, sz, intervals, output_path,
             force_autohint=args.force_autohint,
             fallback_style_fonts=fallback_style_fonts,
-            shaping=args.shaping)
+            shaping=args.shaping, pixel_grid=args.pixel_grid)
     print(f"\nTotal: {len(sizes)} files, {total_size / 1024 / 1024:.2f} MB", file=sys.stderr)
 
 

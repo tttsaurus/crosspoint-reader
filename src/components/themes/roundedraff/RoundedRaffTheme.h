@@ -19,7 +19,7 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .listRowHeight = 42,
                                  .listWithSubtitleRowHeight = 69,
                                  .listRowGap = 6,
-                                 .listRowRadius = 20,
+                                 .listRowRadius = uiCornerRadius(20),
                                  .listInset = 20,
                                  .listSidePadding = 20,
                                  .listSelectionStyle = 0,  // invert fill (black card)
@@ -67,7 +67,7 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .popupMarginX = 20,
                                  .popupMarginY = 14,
                                  .popupFrameThickness = 2,
-                                 .popupCornerRadius = 18,
+                                 .popupCornerRadius = uiCornerRadius(18),
                                  .popupTextBold = true,
                                  .popupTextInverted = false,
                                  .popupTextBaselineOffsetY = -2,
@@ -84,9 +84,9 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .textFieldNormalThickness = 2,
                                  .textFieldCursorThickness = 3,
                                  .textFieldLineEndOffset = -1,
-                                 .controlRadius = 18,
-                                 .sheetRadius = 18,
-                                 .capsuleRadius = 255};
+                                 .controlRadius = uiCornerRadius(18),
+                                 .sheetRadius = uiCornerRadius(18),
+                                 .capsuleRadius = uiCornerRadius(255)};
 }
 
 class RoundedRaffTheme : public BaseTheme {

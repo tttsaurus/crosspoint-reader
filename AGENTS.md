@@ -55,6 +55,14 @@ narrow downstream exception to `SCOPE.md`. Keep it behind
 include serial UI strings, or add the optional Chinese language. Do not extend
 this exception to background connectivity or a general plugin platform.
 
+The downstream pixel UI uses square theme controls without changing icons or
+refresh policy. Keep UI and reader font selection independent through the existing
+SD-font settings; do not embed the CJK font assets in firmware. The full Chinese
+catalog stays in `serial-chinese.yaml` so stock builds exclude it. See
+[pixel-ui.md](docs/pixel-ui.md) for setup, missing-glyph handling and verification.
+Bake pixel-font integer scaling into the SD assets. Supplement Chinese UI glyphs
+from Source Han; other missing scripts retain the original built-in UI fallback.
+
 Serial reading is offline by default. Only an explicit operation or a requested
 uncached chapter acquires Wi-Fi and one finite MicroLink session. Its stable
 session owner outlives the worker and all tunnel tasks; transitions, USB and

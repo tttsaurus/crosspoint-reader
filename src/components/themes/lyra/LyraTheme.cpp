@@ -30,7 +30,7 @@
 // Internal constants
 namespace {
 constexpr int hPaddingInSelection = 8;
-constexpr int cornerRadius = 6;
+constexpr int cornerRadius = uiCornerRadius(6);
 constexpr int topHintButtonY = 345;
 constexpr int mainMenuIconSize = 32;
 int coverWidth = 0;
